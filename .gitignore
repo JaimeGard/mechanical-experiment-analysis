@@ -15,14 +15,20 @@ all_x_y.csv
 processing_qc.csv
 statistical_summary.csv
 anova_hardness_eop.png
+coherence_*.csv
+review_*.csv
 
 # Local raw data can be large or private
+data/raw/
 Industrial_Z1/
 Industrial_Z2/
 Wildtype_Z1/
 Wildtype_Z2/
+Pre Autoclave/
+Post autoclave/
 
 # Keep examples intentionally curated
 data/*
 !data/example/
 !data/example/.gitkeep
+!data/example/mach1_example.txt

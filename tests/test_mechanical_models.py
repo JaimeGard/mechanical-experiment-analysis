@@ -69,7 +69,7 @@ class MechanicalModelTests(unittest.TestCase):
         self.assertEqual(mapping["Position (z), mm"], "depth")
 
     def test_mach_txt_reader(self):
-        tables = read_file("Industrial_Z1/Ind_Vieja_21_1.txt")
+        tables = read_file("data/example/mach1_example.txt")
         self.assertGreaterEqual(len(tables), 1)
         self.assertIn("Position", tables[0].data.columns)
 
