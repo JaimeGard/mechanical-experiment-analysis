@@ -1,0 +1,28 @@
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.venv/
+venv/
+env/
+
+# Generated analysis outputs
+results/*
+!results/.gitkeep
+!results/figures/.gitkeep
+!results/tables/.gitkeep
+all_data.csv
+all_x_y.csv
+processing_qc.csv
+statistical_summary.csv
+anova_hardness_eop.png
+
+# Local raw data can be large or private
+Industrial_Z1/
+Industrial_Z2/
+Wildtype_Z1/
+Wildtype_Z2/
+
+# Keep examples intentionally curated
+data/*
+!data/example/
+!data/example/.gitkeep
