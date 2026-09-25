@@ -2,6 +2,9 @@ import numpy as np
 import pandas as pd
 import unittest
 
+from compression_analysis import CompressionParameters, clean_compression_table, fit_compression_curve
+from tension_analysis import TensionParameters, clean_tension_table, fit_tension_curve
+from flexion_analysis import FlexionParameters, flexion_from_load_position
 from mechanical_analysis.indentation import fit_hertz, hertz_force
 from mechanical_analysis.column_detection import detect_columns, detect_unit
 from mechanical_analysis.flexion import (
@@ -49,6 +52,43 @@ class MechanicalModelTests(unittest.TestCase):
         props = mechanical_properties(data, fit)
         self.assertTrue(np.isclose(props["young_modulus_mpa"], 1000.0))
         self.assertTrue(np.isclose(props["young_fit_r2"], 1.0))
+
+    def test_compression_curve_fit(self):
+        strain = np.linspace(0, 0.12, 120)
+        stress = 450 * strain
+        raw = pd.DataFrame(
+            {
+                "Ch:Strain (mm/mm)": strain + 0.002,
+                "Ch:Stress (MPa)": stress + 0.5,
+            }
+        )
+        params = CompressionParameters(initial_noise_fraction=0.0)
+        curve = clean_compression_table(raw, params)
+        result, fit_region = fit_compression_curve(curve, params)
+        self.assertGreaterEqual(len(fit_region), 5)
+        self.assertTrue(np.isclose(result["Young modulus (MPa)"], 450.0))
+        self.assertTrue(np.isclose(result["Fit R^2"], 1.0))
+
+    def test_tension_curve_fit_from_load_position(self):
+        position = np.linspace(0, 1.0, 120)
+        load = 20 * position
+        raw = pd.DataFrame({"Ch:Position (mm)": position, "Ch:Load (N)": load})
+        params = TensionParameters(width_mm=2.0, thickness_mm=2.0, initial_length_mm=10.0, initial_noise_fraction=0.0)
+        curve = clean_tension_table(raw, params)
+        result, fit_region = fit_tension_curve(curve, params)
+        self.assertGreaterEqual(len(fit_region), 5)
+        self.assertTrue(np.isclose(result["Young modulus (MPa)"], 50.0))
+        self.assertTrue(np.isclose(result["Fit R^2"], 1.0))
+
+    def test_three_point_flexion_formula(self):
+        params = FlexionParameters(span_mm=20.0, width_mm=5.0, thickness_mm=2.0)
+        strain, stress = flexion_from_load_position(
+            pd.Series([10.0]),
+            pd.Series([1.0]),
+            params,
+        )
+        self.assertTrue(np.isclose(stress.iloc[0], 15.0))
+        self.assertTrue(np.isclose(strain.iloc[0], 0.03))
 
     def test_hertz_fit_recovers_modulus(self):
         radius = 0.012

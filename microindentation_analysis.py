@@ -15,7 +15,7 @@ Unidades internas:
 
 import argparse
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from io import StringIO
 from pathlib import Path
 
@@ -244,6 +244,10 @@ def sample_modulus_from_reduced(er_mpa, poisson_sample, poisson_indenter, modulu
     return (1 - poisson_sample**2) / denominator
 
 
+def legacy_sample_modulus_from_reduced(er_mpa, poisson_sample):
+    return (1 - poisson_sample**2) * er_mpa
+
+
 def fit_hertz_spherical(load_data, params):
     if load_data.empty:
         return np.nan, np.nan
@@ -425,7 +429,11 @@ def process_samples(all_x_y, params, show_curves=False):
 
         hardness = max_force / contact_area
         reduced_modulus = np.sqrt(np.pi / contact_area) * stiffness / (2 * params.beta)
-        sample_modulus = sample_modulus_from_reduced(
+        sample_modulus_legacy = legacy_sample_modulus_from_reduced(
+            reduced_modulus,
+            params.poisson_sample,
+        )
+        sample_modulus_corrected = sample_modulus_from_reduced(
             reduced_modulus,
             params.poisson_sample,
             params.poisson_indenter,
@@ -461,7 +469,9 @@ def process_samples(all_x_y, params, show_curves=False):
                 "Contact area": contact_area,
                 "Hardness": hardness,
                 "Reduced modulus": reduced_modulus,
-                "E_op": sample_modulus,
+                "E_op": sample_modulus_legacy,
+                "E_op_original": sample_modulus_legacy,
+                "E_sample_corrected": sample_modulus_corrected,
                 "Hertz reduced modulus": hertz_er,
                 "Hertz E_sample": hertz_sample_modulus,
                 "Hertz R^2": hertz_r2,
@@ -492,6 +502,33 @@ def process_samples(all_x_y, params, show_curves=False):
     if not rows:
         raise ValueError("No se pudo procesar ningun ensayo con descarga valida.")
     return pd.DataFrame(rows), pd.DataFrame(qc_rows)
+
+
+def process_samples_comparison(all_x_y, params):
+    """Procesa la misma lectura con m fijo y con m ajustado para comparar resultados."""
+    runs = [
+        ("m fijo 2.5", replace(params, fixed_m=2.5)),
+        ("m ajustado", replace(params, fixed_m=None)),
+    ]
+    data_frames = []
+    qc_frames = []
+
+    for mode, run_params in runs:
+        try:
+            data, qc = process_samples(all_x_y, run_params, show_curves=False)
+        except ValueError:
+            data = pd.DataFrame()
+            qc = pd.DataFrame()
+        if not data.empty:
+            data.insert(0, "Fit mode", mode)
+            data_frames.append(data)
+        if not qc.empty:
+            qc.insert(0, "Fit mode", mode)
+            qc_frames.append(qc)
+
+    if not data_frames:
+        raise ValueError("No se pudo procesar ningun ensayo con los modos comparativos.")
+    return pd.concat(data_frames, ignore_index=True), pd.concat(qc_frames, ignore_index=True)
 
 
 def main():

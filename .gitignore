@@ -4,6 +4,8 @@ __pycache__/
 .venv/
 venv/
 env/
+.agents/
+.streamlit/secrets.toml
 
 # Generated analysis outputs
 results/*
@@ -15,8 +17,11 @@ all_x_y.csv
 processing_qc.csv
 statistical_summary.csv
 anova_hardness_eop.png
+microindentation_plot.png
+microindentation_curve_fit.png
 coherence_*.csv
 review_*.csv
+*.zip
 
 # Local raw data can be large or private
 data/raw/

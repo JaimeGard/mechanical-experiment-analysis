@@ -1,115 +1,120 @@
-# Mechanical Experiment Analysis
+# Analisis de experimentos mecanicos
 
-Modular Python toolkit for assisted analysis of mechanical experiments:
-tension, compression, flexion and microindentation.
+Aplicacion y herramientas en Python para analizar ensayos mecanicos. La primera
+version usable esta centrada en microindentacion Mach-1; la estructura queda
+preparada para agregar tension, compresion y flexion mas adelante.
 
-The project is organized so the scientific calculations live in reusable
-modules. A future frontend, such as Streamlit, can call these same functions
-without rewriting the analysis.
+La idea del proyecto es simple: subir datos, revisar que las muestras y
+condiciones esten bien detectadas, calcular resultados, comparar metodos y
+descargar tablas o graficos listos para usar.
 
-## Current goals
+## Estado actual
 
-- Read CSV, XLS/XLSX and TXT files.
-- Detect columns such as force, displacement, stress, strain, load, depth and time.
-- Propose cleaning actions without silently deleting data.
-- Calculate stress-strain properties for tension and compression.
-- Calculate flexural stress-strain properties for three-point bending.
-- Analyze flexion summary tables with two-way ANOVA, Tukey and Weibull.
-- Provide microindentation helpers for Hertz fitting and load-depth segmentation.
-- Run descriptive statistics, ANOVA + Tukey, and Welch + Holm workflows.
-- Generate publication-ready figures.
-- Export processed data and audit logs.
+El flujo principal funciona para microindentacion:
 
-## Structure
+1. Subir archivos `.txt` de Mach-1 o un `.zip` con carpetas de condiciones.
+2. Detectar muestra, replica y condicion desde nombres de archivo/carpeta.
+3. Corregir la tabla de condiciones antes de analizar.
+4. Calcular con dos estrategias de descarga:
+   - `m fijo 2.5`, equivalente al flujo historico.
+   - `m ajustado`, para comparar contra un ajuste libre.
+5. Comparar dos formas de modulo:
+   - `E_op_original`, formula del codigo antiguo.
+   - `E_sample_corrected`, formula corregida con propiedades del indentador.
+6. Revisar curvas de carga/descarga y la pendiente usada para el ajuste.
+7. Crear boxplots, barras o lineas.
+8. Descargar tablas, control de calidad y graficos.
 
-```text
-src/mechanical_analysis/
-├── readers.py
-├── column_detection.py
-├── cleaning_proposals.py
-├── stress_strain.py
-├── indentation.py
-├── statistics_tools.py
-├── plotting_tools.py
-├── export_tools.py
-└── run_analysis.py
-```
+Mas detalle del flujo esta en [docs/flujo_microindentacion.md](docs/flujo_microindentacion.md).
 
-Microindentation-specific executable scripts are kept in the repository root:
-
-- `microindentation_analysis.py`
-- `microindentation_statistics.py`
-
-Compatibility wrappers are also present for older commands:
-
-- `Codigo.py`
-- `anova_hardness_eop.py`
-
-Historical backups are stored in `legacy/`.
-
-Local raw microindentation data should be organized as:
+## Estructura
 
 ```text
-data/raw/microindentation/
-├── pre_autoclave/
-│   ├── Lisa/
-│   ├── Topo1/
-│   └── Topo2/
-└── post_autoclave/
-    ├── Lisa/
-    ├── Topo1/
-    └── Topo2/
+.
+├── app.py
+├── microindentation_analysis.py
+├── microindentation_statistics.py
+├── Codigo.py
+├── anova_hardness_eop.py
+├── config/
+├── data/
+│   └── example/
+├── docs/
+├── legacy/
+├── results/
+├── src/
+│   └── mechanical_analysis/
+└── tests/
 ```
 
-## Installation
+- `app.py`: interfaz Streamlit para usar el flujo guiado.
+- `microindentation_analysis.py`: motor de calculo para curvas Mach-1.
+- `microindentation_statistics.py`: analisis estadistico por consola.
+- `config/parameters.yaml`: parametros cientificos por defecto.
+- `legacy/`: copias historicas de los scripts originales.
+- `Codigo.py` y `anova_hardness_eop.py`: compatibilidad con nombres antiguos.
+- `data/example/`: archivo pequeno de ejemplo; los datos reales no se suben.
+- `results/`: carpeta local para salidas generadas.
 
-```bash
+## Instalacion
+
+```powershell
 python -m pip install -r requirements.txt
 ```
 
-## Run the interactive console workflow
+Si Python tiene problemas de certificado en Windows, usar:
 
-From the repository root:
-
-```bash
-set PYTHONPATH=src
-python -m mechanical_analysis.run_analysis
+```powershell
+python -m pip install --user --trusted-host pypi.org --trusted-host files.pythonhosted.org -r requirements.txt
 ```
 
-## Run microindentation pipeline
+## Ejecutar la app
+
+```powershell
+python -m streamlit run app.py
+```
+
+Abrir:
+
+```text
+http://localhost:8501
+```
+
+## Preparar datos
+
+La forma recomendada es comprimir la carpeta completa de datos y subir el `.zip`
+a la app:
+
+```text
+datos_microindentacion.zip
+├── condicion_1/
+│   ├── muestra_1.txt
+│   └── muestra_2.txt
+└── condicion_2/
+    ├── muestra_1.txt
+    └── muestra_2.txt
+```
+
+La app usa esas carpetas como primera propuesta de condicion. Despues se puede
+corregir manualmente en la tabla editable.
+
+## Ejecutar scripts por consola
 
 ```powershell
 python .\microindentation_analysis.py --input-dir .\data\raw\microindentation
 python .\microindentation_statistics.py
 ```
 
-On PowerShell:
-
-```powershell
-$env:PYTHONPATH = "src"
-python -m mechanical_analysis.run_analysis
-```
-
-## Run tests
+## Tests
 
 ```powershell
 $env:PYTHONPATH = "src"
 python -m unittest discover -s tests -p "test_*.py"
 ```
 
-## Scientific notes
+## Notas para GitHub
 
-For tension and compression, the software uses stress-strain columns directly
-when available. If the instrument provides force-displacement data, the user
-must provide the initial area and initial length. These values are never
-hardcoded.
-
-For microindentation, Hertz fitting is restricted to the spherical region using
-the configured maximum depth. Oliver-Pharr style calculations should be treated
-as a separate strategy and must report fit quality and assumptions.
-
-## Auditability
-
-Cleaning is proposal-based. Detected issues such as NaN, negative values,
-pre-load regions, duplicates or vertical jumps are listed before they are
-applied. Accepted actions are exported to `cleaning_log.json`.
+- No subir datos crudos reales si son privados o pesados.
+- No subir resultados generados, figuras temporales ni CSV de salida.
+- Mantener `legacy/` como referencia historica mientras se valida la app.
+- Antes de cambiar formulas, comparar contra `E_op_original` y `m fijo 2.5`.
