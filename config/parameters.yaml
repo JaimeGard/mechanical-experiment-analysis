@@ -2,14 +2,31 @@ project:
   results_dir: results
 
 cleaning:
+  subtract_initial_offset: true
+  remove_negative_after_sign: true
+  average_repeated_strain: false
+  remove_vertical_jumps: true
+  remove_initial_noise: true
+  initial_noise_fraction: 0.01
   vertical_jump_dx: 1.0e-5
   vertical_jump_dy: 0.3
 
 stress_strain:
+  compression_geometry:
+    diameter_mm: 10.0
+    height_mm: 10.0
+  tension_geometry:
+    width_mm: 10.0
+    thickness_mm: 1.0
+    initial_length_mm: 10.0
+  compression_sign_convention: auto
+  tension_sign_convention: as_recorded
   elastic_region:
     method: stress_fraction
     min_fraction: 0.10
     max_fraction: 0.40
+    manual_start_strain: 0.0
+    manual_end_strain: 0.02
 
 indentation:
   radius_mm: 0.01184
@@ -18,13 +35,18 @@ indentation:
   poisson_indenter: 0.07
   modulus_indenter_mpa: 1141000.0
   beta: 1.0
+  smooth_window: 20
+  unload_fit_min_fraction: 0.5
+  r2_warning: 0.98
 
 statistics:
-  default_method: anova_tukey
+  default_method: automatic_assumptions
   available_methods:
     - descriptive
     - anova_tukey
+    - automatic_assumptions
     - welch_holm
+    - kruskal_mannwhitney_holm
 
 plotting:
   dpi: 300

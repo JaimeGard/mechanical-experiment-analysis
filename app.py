@@ -15,6 +15,11 @@ import pandas as pd
 import streamlit as st
 from scipy import stats
 
+try:
+    import yaml
+except ModuleNotFoundError:
+    yaml = None
+
 from compression_analysis import (
     CompressionParameters,
     build_compression_curves,
@@ -40,6 +45,7 @@ from microindentation_analysis import (
     trim_unload_position_hold,
 )
 
+CONFIG_PATH = Path("config") / "parameters.yaml"
 
 st.set_page_config(page_title="Analisis mecanico", layout="wide")
 
@@ -84,18 +90,139 @@ def analysis_status(title: str, body: str) -> None:
     )
 
 
+@st.cache_data(show_spinner=False)
+def load_parameter_config() -> dict:
+    if not CONFIG_PATH.exists():
+        return {}
+    with CONFIG_PATH.open("r", encoding="utf-8") as handle:
+        text = handle.read()
+    if yaml is not None:
+        return yaml.safe_load(text) or {}
+    return parse_simple_yaml(text)
+
+
+def parse_simple_yaml(text: str) -> dict:
+    root: dict = {}
+    stack: list[tuple[int, dict | list]] = [(-1, root)]
+    lines = text.splitlines()
+    for index, raw_line in enumerate(lines):
+        if not raw_line.strip() or raw_line.lstrip().startswith("#"):
+            continue
+        indent = len(raw_line) - len(raw_line.lstrip(" "))
+        line = raw_line.strip()
+        while stack and indent <= stack[-1][0]:
+            stack.pop()
+        parent = stack[-1][1]
+
+        if line.startswith("- "):
+            value = _parse_config_value(line[2:])
+            if isinstance(parent, list):
+                parent.append(value)
+            continue
+
+        if ":" not in line:
+            continue
+        key, raw_value = line.split(":", 1)
+        key = key.strip()
+        raw_value = raw_value.strip()
+
+        if raw_value == "":
+            next_list = _next_config_line_is_list(lines, index, indent)
+            child: dict | list = [] if next_list else {}
+            if isinstance(parent, dict):
+                parent[key] = child
+            stack.append((indent, child))
+        elif isinstance(parent, dict):
+            parent[key] = _parse_config_value(raw_value)
+    return root
+
+
+def _next_config_line_is_list(lines: list[str], current_index: int, current_indent: int) -> bool:
+    for next_line in lines[current_index + 1 :]:
+        if not next_line.strip() or next_line.lstrip().startswith("#"):
+            continue
+        next_indent = len(next_line) - len(next_line.lstrip(" "))
+        return next_indent > current_indent and next_line.strip().startswith("- ")
+    return False
+
+
+def _parse_config_value(value: str):
+    value = value.strip().strip('"').strip("'")
+    if value.lower() in {"true", "false"}:
+        return value.lower() == "true"
+    try:
+        if any(marker in value.lower() for marker in [".", "e"]):
+            return float(value)
+        return int(value)
+    except ValueError:
+        return value
+
+
 def default_params() -> AnalysisParameters:
+    config = load_parameter_config()
+    indentation = config.get("indentation", {})
     return AnalysisParameters(
-        poisson_sample=0.17,
-        radius_mm=0.01184,
-        poisson_indenter=0.07,
-        modulus_indenter_mpa=1_141_000.0,
-        beta=1.0,
-        spherical_limit_mm=0.025,
-        smooth_window=20,
-        unload_fit_min_fraction=0.5,
-        r2_warning=0.98,
+        poisson_sample=indentation.get("poisson_sample", 0.17),
+        radius_mm=indentation.get("radius_mm", 0.01184),
+        poisson_indenter=indentation.get("poisson_indenter", 0.07),
+        modulus_indenter_mpa=indentation.get("modulus_indenter_mpa", 1_141_000.0),
+        beta=indentation.get("beta", 1.0),
+        spherical_limit_mm=indentation.get("spherical_limit_mm", 0.025),
+        smooth_window=indentation.get("smooth_window", 20),
+        unload_fit_min_fraction=indentation.get("unload_fit_min_fraction", 0.5),
+        r2_warning=indentation.get("r2_warning", 0.98),
         fixed_m=None,
+    )
+
+
+def default_compression_params() -> CompressionParameters:
+    config = load_parameter_config()
+    stress_strain = config.get("stress_strain", {})
+    elastic = stress_strain.get("elastic_region", {})
+    cleaning = config.get("cleaning", {})
+    geometry = stress_strain.get("compression_geometry", {})
+    return CompressionParameters(
+        diameter_mm=geometry.get("diameter_mm", 10.0),
+        height_mm=geometry.get("height_mm", 10.0),
+        min_stress_fraction=elastic.get("min_fraction", 0.10),
+        max_stress_fraction=elastic.get("max_fraction", 0.40),
+        elastic_region_method=elastic.get("method", "stress_fraction"),
+        manual_fit_start_strain=elastic.get("manual_start_strain", 0.0),
+        manual_fit_end_strain=elastic.get("manual_end_strain", 0.02),
+        sign_convention=stress_strain.get("compression_sign_convention", "auto"),
+        subtract_initial_offset=cleaning.get("subtract_initial_offset", True),
+        remove_negative_after_sign=cleaning.get("remove_negative_after_sign", True),
+        average_repeated_strain=cleaning.get("average_repeated_strain", False),
+        remove_vertical_jumps=cleaning.get("remove_vertical_jumps", True),
+        remove_initial_noise=cleaning.get("remove_initial_noise", True),
+        vertical_jump_dstrain=cleaning.get("vertical_jump_dx", 1e-5),
+        vertical_jump_dstress=cleaning.get("vertical_jump_dy", 0.3),
+        initial_noise_fraction=cleaning.get("initial_noise_fraction", 0.01),
+    )
+
+
+def default_tension_params() -> TensionParameters:
+    base = default_compression_params()
+    config = load_parameter_config()
+    geometry = config.get("stress_strain", {}).get("tension_geometry", {})
+    return TensionParameters(
+        width_mm=geometry.get("width_mm", 10.0),
+        thickness_mm=geometry.get("thickness_mm", 1.0),
+        initial_length_mm=geometry.get("initial_length_mm", 10.0),
+        min_stress_fraction=base.min_stress_fraction,
+        max_stress_fraction=base.max_stress_fraction,
+        elastic_region_method=base.elastic_region_method,
+        manual_fit_start_strain=base.manual_fit_start_strain,
+        manual_fit_end_strain=base.manual_fit_end_strain,
+        sign_convention=config.get("stress_strain", {}).get("tension_sign_convention", "as_recorded"),
+        subtract_initial_offset=base.subtract_initial_offset,
+        remove_negative_after_sign=base.remove_negative_after_sign,
+        average_repeated_strain=base.average_repeated_strain,
+        remove_vertical_jumps=base.remove_vertical_jumps,
+        remove_initial_noise=base.remove_initial_noise,
+        vertical_jump_dstrain=base.vertical_jump_dstrain,
+        vertical_jump_dstress=base.vertical_jump_dstress,
+        initial_noise_fraction=base.initial_noise_fraction,
     )
 
 
@@ -205,6 +332,15 @@ def compression_params_key(params: CompressionParameters) -> tuple:
         params.height_mm,
         params.min_stress_fraction,
         params.max_stress_fraction,
+        params.elastic_region_method,
+        params.manual_fit_start_strain,
+        params.manual_fit_end_strain,
+        params.sign_convention,
+        params.subtract_initial_offset,
+        params.remove_negative_after_sign,
+        params.average_repeated_strain,
+        params.remove_vertical_jumps,
+        params.remove_initial_noise,
         params.vertical_jump_dstrain,
         params.vertical_jump_dstress,
         params.initial_noise_fraction,
@@ -218,6 +354,15 @@ def tension_params_key(params: TensionParameters) -> tuple:
         params.initial_length_mm,
         params.min_stress_fraction,
         params.max_stress_fraction,
+        params.elastic_region_method,
+        params.manual_fit_start_strain,
+        params.manual_fit_end_strain,
+        params.sign_convention,
+        params.subtract_initial_offset,
+        params.remove_negative_after_sign,
+        params.average_repeated_strain,
+        params.remove_vertical_jumps,
+        params.remove_initial_noise,
         params.vertical_jump_dstrain,
         params.vertical_jump_dstress,
         params.initial_noise_fraction,
@@ -231,6 +376,15 @@ def flexion_params_key(params: FlexionParameters) -> tuple:
         params.thickness_mm,
         params.min_stress_fraction,
         params.max_stress_fraction,
+        params.elastic_region_method,
+        params.manual_fit_start_strain,
+        params.manual_fit_end_strain,
+        params.sign_convention,
+        params.subtract_initial_offset,
+        params.remove_negative_after_sign,
+        params.average_repeated_strain,
+        params.remove_vertical_jumps,
+        params.remove_initial_noise,
         params.vertical_jump_dstrain,
         params.vertical_jump_dstress,
         params.initial_noise_fraction,
@@ -259,9 +413,18 @@ def process_compression_cached(payload: tuple[tuple[str, bytes], ...], params_ke
         height_mm=params_key[1],
         min_stress_fraction=params_key[2],
         max_stress_fraction=params_key[3],
-        vertical_jump_dstrain=params_key[4],
-        vertical_jump_dstress=params_key[5],
-        initial_noise_fraction=params_key[6],
+        elastic_region_method=params_key[4],
+        manual_fit_start_strain=params_key[5],
+        manual_fit_end_strain=params_key[6],
+        sign_convention=params_key[7],
+        subtract_initial_offset=params_key[8],
+        remove_negative_after_sign=params_key[9],
+        average_repeated_strain=params_key[10],
+        remove_vertical_jumps=params_key[11],
+        remove_initial_noise=params_key[12],
+        vertical_jump_dstrain=params_key[13],
+        vertical_jump_dstress=params_key[14],
+        initial_noise_fraction=params_key[15],
     )
     temp_dir = payload_to_tempdir(payload, "compression_")
     output = build_compression_curves(temp_dir, params)
@@ -286,9 +449,18 @@ def process_tension_cached(payload: tuple[tuple[str, bytes], ...], params_key: t
         initial_length_mm=params_key[2],
         min_stress_fraction=params_key[3],
         max_stress_fraction=params_key[4],
-        vertical_jump_dstrain=params_key[5],
-        vertical_jump_dstress=params_key[6],
-        initial_noise_fraction=params_key[7],
+        elastic_region_method=params_key[5],
+        manual_fit_start_strain=params_key[6],
+        manual_fit_end_strain=params_key[7],
+        sign_convention=params_key[8],
+        subtract_initial_offset=params_key[9],
+        remove_negative_after_sign=params_key[10],
+        average_repeated_strain=params_key[11],
+        remove_vertical_jumps=params_key[12],
+        remove_initial_noise=params_key[13],
+        vertical_jump_dstrain=params_key[14],
+        vertical_jump_dstress=params_key[15],
+        initial_noise_fraction=params_key[16],
     )
     temp_dir = payload_to_tempdir(payload, "tension_")
     curves, read_qc, cleaning, raw_curves = build_tension_curves(temp_dir, params)
@@ -304,9 +476,18 @@ def process_flexion_cached(payload: tuple[tuple[str, bytes], ...], params_key: t
         thickness_mm=params_key[2],
         min_stress_fraction=params_key[3],
         max_stress_fraction=params_key[4],
-        vertical_jump_dstrain=params_key[5],
-        vertical_jump_dstress=params_key[6],
-        initial_noise_fraction=params_key[7],
+        elastic_region_method=params_key[5],
+        manual_fit_start_strain=params_key[6],
+        manual_fit_end_strain=params_key[7],
+        sign_convention=params_key[8],
+        subtract_initial_offset=params_key[9],
+        remove_negative_after_sign=params_key[10],
+        average_repeated_strain=params_key[11],
+        remove_vertical_jumps=params_key[12],
+        remove_initial_noise=params_key[13],
+        vertical_jump_dstrain=params_key[14],
+        vertical_jump_dstress=params_key[15],
+        initial_noise_fraction=params_key[16],
     )
     temp_dir = payload_to_tempdir(payload, "flexion_")
     curves, read_qc, cleaning, raw_curves = build_flexion_curves(temp_dir, params)
@@ -571,6 +752,146 @@ def tukey_table(
     return pd.DataFrame(rows)
 
 
+def assumption_table(data: pd.DataFrame, variable: str, group_col: str, groups: list[str]) -> tuple[pd.DataFrame, str]:
+    values = values_by_group(data, variable, group_col, groups)
+    valid_pairs = [(group, group_values) for group, group_values in zip(groups, values) if len(group_values) >= 2]
+    rows = []
+    normal_ok = True
+    for group, group_values in valid_pairs:
+        if len(group_values) >= 3 and len(np.unique(group_values)) > 1:
+            statistic, p_value = stats.shapiro(group_values)
+            normal_ok = normal_ok and p_value >= 0.05
+        else:
+            statistic, p_value = np.nan, np.nan
+            normal_ok = False
+        rows.append(
+            {
+                "Analisis": "Supuesto normalidad",
+                "Variable": variable,
+                "Grupo": group,
+                "Comparacion": "Shapiro-Wilk",
+                "n": len(group_values),
+                "Media": np.nan,
+                "DE": np.nan,
+                "Mediana": np.nan,
+                "Estadistico": statistic,
+                "p-value": p_value,
+                "Significancia": "ok" if np.isfinite(p_value) and p_value >= 0.05 else "revisar",
+            }
+        )
+
+    variance_ok = False
+    if len(valid_pairs) >= 2:
+        valid_values = [group_values for _group, group_values in valid_pairs]
+        if all(len(group_values) >= 2 for group_values in valid_values):
+            statistic, p_value = stats.levene(*valid_values, center="median")
+            variance_ok = p_value >= 0.05
+            rows.append(
+                {
+                    "Analisis": "Supuesto varianzas",
+                    "Variable": variable,
+                    "Grupo": group_col,
+                    "Comparacion": "Levene mediana",
+                    "n": sum(len(group_values) for group_values in valid_values),
+                    "Media": np.nan,
+                    "DE": np.nan,
+                    "Mediana": np.nan,
+                    "Estadistico": statistic,
+                    "p-value": p_value,
+                    "Significancia": "ok" if variance_ok else "revisar",
+                }
+            )
+
+    if normal_ok and variance_ok:
+        route = "ANOVA + Tukey"
+    elif normal_ok and not variance_ok:
+        route = "Welch + t pareado Welch-Holm"
+    else:
+        route = "Kruskal-Wallis + Mann-Whitney-Holm"
+    return pd.DataFrame(rows), route
+
+
+def welch_table(data: pd.DataFrame, variable: str, group_col: str, groups: list[str], reference_group: str | None) -> pd.DataFrame:
+    values = values_by_group(data, variable, group_col, groups)
+    valid_pairs = [(group, group_values) for group, group_values in zip(groups, values) if len(group_values) >= 2]
+    if len(valid_pairs) < 2:
+        return pd.DataFrame()
+    valid_groups = [group for group, _group_values in valid_pairs]
+    valid_values = [group_values for _group, group_values in valid_pairs]
+    rows = []
+    for first_index in range(len(valid_groups)):
+        for second_index in range(first_index + 1, len(valid_groups)):
+            group_a = valid_groups[first_index]
+            group_b = valid_groups[second_index]
+            if reference_group and reference_group not in (group_a, group_b):
+                continue
+            statistic, p_value = stats.ttest_ind(valid_values[first_index], valid_values[second_index], equal_var=False)
+            rows.append(
+                {
+                    "Analisis": "Welch pairwise",
+                    "Variable": variable,
+                    "Grupo": group_col,
+                    "Comparacion": f"{group_a} vs {group_b}",
+                    "n": len(valid_values[first_index]) + len(valid_values[second_index]),
+                    "Media": np.nan,
+                    "DE": np.nan,
+                    "Mediana": np.nan,
+                    "Estadistico": statistic,
+                    "p-value": p_value,
+                    "Significancia": p_to_stars(p_value),
+                }
+            )
+    return pd.DataFrame(rows)
+
+
+def kruskal_table(data: pd.DataFrame, variable: str, group_col: str, groups: list[str], reference_group: str | None) -> pd.DataFrame:
+    values = values_by_group(data, variable, group_col, groups)
+    valid_pairs = [(group, group_values) for group, group_values in zip(groups, values) if len(group_values) >= 2]
+    if len(valid_pairs) < 2:
+        return pd.DataFrame()
+    valid_groups = [group for group, _group_values in valid_pairs]
+    valid_values = [group_values for _group, group_values in valid_pairs]
+    statistic, p_value = stats.kruskal(*valid_values)
+    rows = [
+        {
+            "Analisis": "Kruskal-Wallis",
+            "Variable": variable,
+            "Grupo": group_col,
+            "Comparacion": "todos los grupos seleccionados",
+            "n": sum(len(group_values) for group_values in valid_values),
+            "Media": np.nan,
+            "DE": np.nan,
+            "Mediana": np.nan,
+            "Estadistico": statistic,
+            "p-value": p_value,
+            "Significancia": p_to_stars(p_value),
+        }
+    ]
+    for first_index in range(len(valid_groups)):
+        for second_index in range(first_index + 1, len(valid_groups)):
+            group_a = valid_groups[first_index]
+            group_b = valid_groups[second_index]
+            if reference_group and reference_group not in (group_a, group_b):
+                continue
+            statistic, p_value = stats.mannwhitneyu(valid_values[first_index], valid_values[second_index], alternative="two-sided")
+            rows.append(
+                {
+                    "Analisis": "Mann-Whitney pairwise",
+                    "Variable": variable,
+                    "Grupo": group_col,
+                    "Comparacion": f"{group_a} vs {group_b}",
+                    "n": len(valid_values[first_index]) + len(valid_values[second_index]),
+                    "Media": np.nan,
+                    "DE": np.nan,
+                    "Mediana": np.nan,
+                    "Estadistico": statistic,
+                    "p-value": p_value,
+                    "Significancia": p_to_stars(p_value),
+                }
+            )
+    return pd.DataFrame(rows)
+
+
 def statistical_report(
     data: pd.DataFrame,
     variable: str,
@@ -590,7 +911,36 @@ def statistical_report(
     ordered_groups = [group for group in groups if group in set(selected[group_col])]
     tables = [descriptive_stats(selected, variable, group_col, ordered_groups)]
 
-    if analysis_type in ("ANOVA una via", "ANOVA + Tukey"):
+    if analysis_type == "Automatico por supuestos":
+        assumptions, route = assumption_table(selected, variable, group_col, ordered_groups)
+        tables.append(assumptions)
+        tables.append(
+            pd.DataFrame(
+                [
+                    {
+                        "Analisis": "Ruta seleccionada",
+                        "Variable": variable,
+                        "Grupo": group_col,
+                        "Comparacion": route,
+                        "n": len(selected),
+                        "Media": np.nan,
+                        "DE": np.nan,
+                        "Mediana": np.nan,
+                        "Estadistico": np.nan,
+                        "p-value": np.nan,
+                        "Significancia": "",
+                    }
+                ]
+            )
+        )
+        if route == "ANOVA + Tukey":
+            tables.append(anova_table(selected, variable, group_col, ordered_groups))
+            tables.append(tukey_table(selected, variable, group_col, ordered_groups, reference_group))
+        elif route.startswith("Welch"):
+            tables.append(welch_table(selected, variable, group_col, ordered_groups, reference_group))
+        else:
+            tables.append(kruskal_table(selected, variable, group_col, ordered_groups, reference_group))
+    elif analysis_type in ("ANOVA una via", "ANOVA + Tukey"):
         tables.append(anova_table(selected, variable, group_col, ordered_groups))
     if analysis_type in ("Tukey HSD", "ANOVA + Tukey"):
         tables.append(tukey_table(selected, variable, group_col, ordered_groups, reference_group))
@@ -774,7 +1124,7 @@ if assay_type in {"Compresion", "Tension", "Flexion 3 puntos"}:
     with st.sidebar:
         st.header(f"Parametros de {assay_type.lower()}")
         if assay_type == "Compresion":
-            mechanical_params = CompressionParameters()
+            mechanical_params = default_compression_params()
             st.caption("Si el archivo ya trae Stress/Strain, la geometria queda como respaldo.")
             mechanical_params.diameter_mm = st.number_input(
                 "Diametro cilindro (mm)",
@@ -791,18 +1141,25 @@ if assay_type in {"Compresion", "Tension", "Flexion 3 puntos"}:
                 help="Se usa solo si hay que calcular strain desde posicion.",
             )
         elif assay_type == "Tension":
-            mechanical_params = TensionParameters()
-            st.caption("Si el archivo ya trae Stress/Strain, la geometria queda como respaldo.")
+            mechanical_params = default_tension_params()
+            st.caption("Usa dimensiones medidas de cada probeta. Los presets ASTM D638 son referencia, no validacion automatica.")
             geometry_choice = st.selectbox(
-                "Geometria probeta",
-                [*TENSION_GEOMETRY_PRESETS.keys(), "Personalizada"],
+                "Referencia geometrica",
+                ["Personalizada", *TENSION_GEOMETRY_PRESETS.keys()],
             )
+            preset_confirmed = False
             if geometry_choice != "Personalizada":
                 preset = TENSION_GEOMETRY_PRESETS[geometry_choice]
-                mechanical_params.width_mm = preset["width_mm"]
-                mechanical_params.thickness_mm = preset["thickness_mm"]
-                mechanical_params.initial_length_mm = preset["initial_length_mm"]
-                st.info(preset["description"])
+                st.info(f"Referencia {geometry_choice}: {preset['description']}. Edita abajo si tu probeta medida no coincide.")
+                if st.button("Copiar referencia ASTM a dimensiones editables"):
+                    st.session_state["tension_width_mm"] = preset["width_mm"]
+                    st.session_state["tension_thickness_mm"] = preset["thickness_mm"]
+                    st.session_state["tension_initial_length_mm"] = preset["initial_length_mm"]
+                preset_confirmed = st.checkbox(
+                    "Confirmo que estas dimensiones corresponden a mis probetas medidas",
+                    value=False,
+                    help="Sin esta confirmacion, si el archivo no trae stress/strain y hay que calcular desde carga/posicion, la app se detendra.",
+                )
             with st.expander("Ver dimensiones ASTM D638"):
                 st.dataframe(
                     pd.DataFrame(
@@ -821,28 +1178,31 @@ if assay_type in {"Compresion", "Tension", "Flexion 3 puntos"}:
                 )
             mechanical_params.width_mm = st.number_input(
                 "Ancho muestra (mm)",
-                value=mechanical_params.width_mm,
+                value=st.session_state.get("tension_width_mm", mechanical_params.width_mm),
                 step=0.1,
                 format="%.3f",
                 help="Se usa solo si hay que calcular stress desde carga.",
-                disabled=geometry_choice != "Personalizada",
+                key="tension_width_mm",
             )
             mechanical_params.thickness_mm = st.number_input(
                 "Espesor muestra (mm)",
-                value=mechanical_params.thickness_mm,
+                value=st.session_state.get("tension_thickness_mm", mechanical_params.thickness_mm),
                 step=0.1,
                 format="%.3f",
                 help="Se usa solo si hay que calcular stress desde carga.",
-                disabled=geometry_choice != "Personalizada",
+                key="tension_thickness_mm",
             )
             mechanical_params.initial_length_mm = st.number_input(
                 "Longitud inicial (mm)",
-                value=mechanical_params.initial_length_mm,
+                value=st.session_state.get("tension_initial_length_mm", mechanical_params.initial_length_mm),
                 step=0.1,
                 format="%.3f",
                 help="Se usa solo si hay que calcular strain desde posicion.",
-                disabled=geometry_choice != "Personalizada",
+                key="tension_initial_length_mm",
             )
+            if geometry_choice != "Personalizada" and not preset_confirmed:
+                st.warning("La referencia ASTM no se usara automaticamente si falta stress/strain. Confirma o ingresa dimensiones medidas.")
+                st.stop()
         else:
             mechanical_params = FlexionParameters()
             st.caption("Flexion a 3 puntos: stress = 3FL/(2bd^2), strain = 6Dd/L^2.")
@@ -865,6 +1225,29 @@ if assay_type in {"Compresion", "Tension", "Flexion 3 puntos"}:
                 format="%.3f",
             )
         with st.expander("Parametros avanzados"):
+            mechanical_params.sign_convention = st.selectbox(
+                "Convencion de signos",
+                ["auto", "as_recorded", "compression_negative", "force_negative", "strain_negative"],
+                index=["auto", "as_recorded", "compression_negative", "force_negative", "strain_negative"].index(mechanical_params.sign_convention)
+                if mechanical_params.sign_convention in ["auto", "as_recorded", "compression_negative", "force_negative", "strain_negative"]
+                else 0,
+                help="auto detecta compresion negativa cuando stress y strain vienen mayormente negativos.",
+            )
+            method_options = {
+                "stress_fraction": "Rango por % de stress max",
+                "auto_linearity": "Sugerir por linealidad",
+                "manual_strain": "Manual por strain",
+            }
+            method_labels = list(method_options.values())
+            current_method = method_options.get(mechanical_params.elastic_region_method, method_options["stress_fraction"])
+            selected_method_label = st.selectbox(
+                "Region para modulo de Young",
+                method_labels,
+                index=method_labels.index(current_method),
+            )
+            mechanical_params.elastic_region_method = next(
+                key for key, value in method_options.items() if value == selected_method_label
+            )
             mechanical_params.min_stress_fraction = st.slider(
                 "Inicio ajuste (% stress max)",
                 min_value=0.01,
@@ -879,6 +1262,26 @@ if assay_type in {"Compresion", "Tension", "Flexion 3 puntos"}:
                 value=mechanical_params.max_stress_fraction,
                 step=0.01,
             )
+            manual_col_a, manual_col_b = st.columns(2)
+            with manual_col_a:
+                mechanical_params.manual_fit_start_strain = st.number_input(
+                    "Inicio manual strain",
+                    value=mechanical_params.manual_fit_start_strain,
+                    step=0.001,
+                    format="%.5f",
+                )
+            with manual_col_b:
+                mechanical_params.manual_fit_end_strain = st.number_input(
+                    "Fin manual strain",
+                    value=mechanical_params.manual_fit_end_strain,
+                    step=0.001,
+                    format="%.5f",
+                )
+            mechanical_params.subtract_initial_offset = st.checkbox("Restar offset inicial", value=mechanical_params.subtract_initial_offset)
+            mechanical_params.remove_negative_after_sign = st.checkbox("Quitar negativos despues de aplicar signo", value=mechanical_params.remove_negative_after_sign)
+            mechanical_params.average_repeated_strain = st.checkbox("Promediar strain repetido", value=mechanical_params.average_repeated_strain)
+            mechanical_params.remove_vertical_jumps = st.checkbox("Quitar saltos verticales", value=mechanical_params.remove_vertical_jumps)
+            mechanical_params.remove_initial_noise = st.checkbox("Recortar ruido inicial", value=mechanical_params.remove_initial_noise)
             mechanical_params.initial_noise_fraction = st.slider(
                 "Ruido inicial a remover",
                 min_value=0.0,
@@ -1116,7 +1519,11 @@ if assay_type in {"Compresion", "Tension", "Flexion 3 puntos"}:
         with stats_left:
             stats_variable = st.selectbox("Variable estadistica", numeric_columns, key=f"{assay_label}_stats_variable")
             stats_group_col = st.selectbox("Comparar por", ["Condition"], key=f"{assay_label}_stats_group")
-            stats_analysis_type = st.selectbox("Tipo de analisis", ["ANOVA + Tukey", "ANOVA una via", "Tukey HSD"], key=f"{assay_label}_stats_type")
+            stats_analysis_type = st.selectbox(
+                "Tipo de analisis",
+                ["Automatico por supuestos", "ANOVA + Tukey", "ANOVA una via", "Tukey HSD"],
+                key=f"{assay_label}_stats_type",
+            )
         with stats_right:
             stats_available_groups = list(results[stats_group_col].dropna().unique())
             stats_groups = st.multiselect("Grupos incluidos", stats_available_groups, default=stats_available_groups, key=f"{assay_label}_stats_groups")
@@ -1381,7 +1788,7 @@ with tabs[5]:
             [column for column in ["Hardness", "E_op_original", "E_sample_corrected", "R^2", "h_c"] if column in numeric_columns] or numeric_columns,
         )
         stats_group_col = st.selectbox("Comparar por", ["Condition", "Fit mode", "Condition + fit"])
-        stats_analysis_type = st.selectbox("Tipo de analisis", ["ANOVA + Tukey", "ANOVA una via", "Tukey HSD"])
+        stats_analysis_type = st.selectbox("Tipo de analisis", ["Automatico por supuestos", "ANOVA + Tukey", "ANOVA una via", "Tukey HSD"])
     with stats_right:
         stats_available_groups = list(results[stats_group_col].dropna().unique())
         stats_groups = st.multiselect("Grupos incluidos", stats_available_groups, default=stats_available_groups)

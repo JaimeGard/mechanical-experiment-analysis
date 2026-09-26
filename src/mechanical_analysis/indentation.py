@@ -11,6 +11,23 @@ def sphere_contact_area(radius_mm: float, contact_depth_mm: float) -> float:
     return float(np.pi * (2 * radius_mm * contact_depth_mm - contact_depth_mm**2))
 
 
+def sample_modulus_from_reduced(
+    reduced_modulus_mpa: float,
+    poisson_sample: float,
+    poisson_indenter: float,
+    modulus_indenter_mpa: float,
+) -> float:
+    indenter_term = (1 - poisson_indenter**2) / modulus_indenter_mpa
+    denominator = (1 / reduced_modulus_mpa) - indenter_term
+    if denominator <= 0:
+        return float("nan")
+    return float((1 - poisson_sample**2) / denominator)
+
+
+def legacy_sample_modulus_from_reduced(reduced_modulus_mpa: float, poisson_sample: float) -> float:
+    return float((1 - poisson_sample**2) * reduced_modulus_mpa)
+
+
 def hertz_force(depth_mm, reduced_modulus_mpa, radius_mm):
     depth = np.maximum(np.asarray(depth_mm, dtype=float), 0)
     return (4 / 3) * reduced_modulus_mpa * np.sqrt(radius_mm) * np.power(depth, 1.5)

@@ -15,6 +15,7 @@ Unidades internas:
 
 import argparse
 import re
+import sys
 from dataclasses import dataclass, replace
 from io import StringIO
 from pathlib import Path
@@ -26,6 +27,16 @@ from scipy import optimize
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+SRC_DIR = SCRIPT_DIR / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from mechanical_analysis.indentation import (  # noqa: E402
+    legacy_sample_modulus_from_reduced,
+    sample_modulus_from_reduced,
+    sphere_contact_area,
+)
+
 DEFAULT_INPUT_DIR = SCRIPT_DIR / "data" / "raw" / "microindentation"
 GF_TO_N = 0.00980665
 
@@ -233,19 +244,7 @@ def r_squared(observed, fitted):
 
 
 def contact_area_sphere(radius_mm, contact_depth_mm):
-    return np.pi * (2 * radius_mm * contact_depth_mm - contact_depth_mm**2)
-
-
-def sample_modulus_from_reduced(er_mpa, poisson_sample, poisson_indenter, modulus_indenter_mpa):
-    indenter_term = (1 - poisson_indenter**2) / modulus_indenter_mpa
-    denominator = (1 / er_mpa) - indenter_term
-    if denominator <= 0:
-        return np.nan
-    return (1 - poisson_sample**2) / denominator
-
-
-def legacy_sample_modulus_from_reduced(er_mpa, poisson_sample):
-    return (1 - poisson_sample**2) * er_mpa
+    return sphere_contact_area(radius_mm, contact_depth_mm)
 
 
 def fit_hertz_spherical(load_data, params):

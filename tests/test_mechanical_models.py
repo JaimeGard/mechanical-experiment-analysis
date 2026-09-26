@@ -5,7 +5,12 @@ import unittest
 from compression_analysis import CompressionParameters, clean_compression_table, fit_compression_curve
 from tension_analysis import TensionParameters, clean_tension_table, fit_tension_curve
 from flexion_analysis import FlexionParameters, flexion_from_load_position
-from mechanical_analysis.indentation import fit_hertz, hertz_force
+from mechanical_analysis.indentation import (
+    fit_hertz,
+    hertz_force,
+    legacy_sample_modulus_from_reduced,
+    sample_modulus_from_reduced,
+)
 from mechanical_analysis.column_detection import detect_columns, detect_unit
 from mechanical_analysis.flexion import (
     ThreePointBendingGeometry,
@@ -69,6 +74,54 @@ class MechanicalModelTests(unittest.TestCase):
         self.assertTrue(np.isclose(result["Young modulus (MPa)"], 450.0))
         self.assertTrue(np.isclose(result["Fit R^2"], 1.0))
 
+    def test_compression_preserves_acquisition_order(self):
+        raw = pd.DataFrame(
+            {
+                "Ch:Strain (mm/mm)": [0.00, 0.02, 0.01, 0.03] * 10,
+                "Ch:Stress (MPa)": [0.0, 8.0, 4.0, 12.0] * 10,
+            }
+        )
+        params = CompressionParameters(initial_noise_fraction=0.0, remove_vertical_jumps=False)
+        curve = clean_compression_table(raw, params)
+        self.assertTrue(np.isclose(curve["strain"].iloc[1], 0.02))
+        self.assertTrue(np.isclose(curve["strain"].iloc[2], 0.01))
+
+    def test_compression_negative_sign_convention_is_converted(self):
+        strain = -np.linspace(0, 0.12, 120)
+        stress = -450 * np.linspace(0, 0.12, 120)
+        raw = pd.DataFrame({"Ch:Strain (mm/mm)": strain, "Ch:Stress (MPa)": stress})
+        params = CompressionParameters(initial_noise_fraction=0.0, sign_convention="auto")
+        curve = clean_compression_table(raw, params)
+        result, _fit_region = fit_compression_curve(curve, params)
+        self.assertGreater(curve["stress_mpa"].max(), 0)
+        self.assertTrue(np.isclose(result["Young modulus (MPa)"], 450.0))
+
+    def test_unit_conversion_from_mn_and_um(self):
+        position_um = np.linspace(0, 1000, 120)
+        load_mn = 20 * (position_um / 1000)
+        raw = pd.DataFrame({"Position (um)": position_um, "Load (mN)": load_mn})
+        params = TensionParameters(width_mm=2.0, thickness_mm=2.0, initial_length_mm=10.0, initial_noise_fraction=0.0)
+        curve = clean_tension_table(raw, params)
+        result, _fit_region = fit_tension_curve(curve, params)
+        self.assertTrue(np.isclose(result["Young modulus (MPa)"], 0.05))
+
+    def test_manual_elastic_region_is_used(self):
+        strain = np.linspace(0, 0.12, 120)
+        stress = 300 * strain
+        raw = pd.DataFrame({"Ch:Strain (mm/mm)": strain, "Ch:Stress (MPa)": stress})
+        params = CompressionParameters(
+            initial_noise_fraction=0.0,
+            elastic_region_method="manual_strain",
+            manual_fit_start_strain=0.02,
+            manual_fit_end_strain=0.04,
+        )
+        curve = clean_compression_table(raw, params)
+        result, fit_region = fit_compression_curve(curve, params)
+        self.assertTrue(result["Fit method"].startswith("strain manual"))
+        self.assertGreaterEqual(fit_region["strain"].min(), 0.02)
+        self.assertLessEqual(fit_region["strain"].max(), 0.04)
+        self.assertTrue(np.isclose(result["Young modulus (MPa)"], 300.0))
+
     def test_tension_curve_fit_from_load_position(self):
         position = np.linspace(0, 1.0, 120)
         load = 20 * position
@@ -98,6 +151,13 @@ class MechanicalModelTests(unittest.TestCase):
         fit = fit_hertz(depth, force, radius, max_depth_mm=0.025)
         self.assertTrue(np.isclose(fit["reduced_modulus_mpa"], er))
         self.assertTrue(np.isclose(fit["r2"], 1.0))
+
+    def test_reduced_modulus_corrections_are_separate(self):
+        reduced = 1000.0
+        legacy = legacy_sample_modulus_from_reduced(reduced, 0.3)
+        corrected = sample_modulus_from_reduced(reduced, 0.3, 0.07, 1_141_000.0)
+        self.assertTrue(np.isclose(legacy, 910.0))
+        self.assertGreater(corrected, legacy)
 
     def test_unit_detection_prefers_specific_units(self):
         self.assertEqual(detect_unit("Ch:Strain (mm/mm)"), "mm/mm")

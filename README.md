@@ -1,42 +1,82 @@
 # Analisis de experimentos mecanicos
 
-Aplicacion y herramientas en Python para analizar ensayos mecanicos. La primera
-version usable esta centrada en microindentacion Mach-1; la estructura queda
-preparada para agregar tension, compresion y flexion mas adelante.
+Aplicacion Streamlit y motores en Python para analizar ensayos mecanicos de
+microindentacion, compresion, traccion y flexion a 3 puntos.
 
-La idea del proyecto es simple: subir datos, revisar que las muestras y
-condiciones esten bien detectadas, calcular resultados, comparar metodos y
-descargar tablas o graficos listos para usar.
+El objetivo del proyecto es que el flujo sea util en laboratorio y trazable:
+subir datos, revisar condiciones, ver la limpieza aplicada, calcular
+propiedades, comparar grupos y descargar tablas/graficos sin perder registro de
+las decisiones que pueden cambiar los resultados.
 
 ## Estado actual
 
-El flujo principal funciona para microindentacion:
+Implementado en la app:
 
-1. Subir archivos `.txt` de Mach-1 o un `.zip` con carpetas de condiciones.
-2. Detectar muestra, replica y condicion desde nombres de archivo/carpeta.
-3. Corregir la tabla de condiciones antes de analizar.
-4. Calcular con dos estrategias de descarga:
-   - `m fijo 2.5`, equivalente al flujo historico.
-   - `m ajustado`, para comparar contra un ajuste libre.
-5. Comparar dos formas de modulo:
-   - `E_op_original`, formula del codigo antiguo.
-   - `E_sample_corrected`, formula corregida con propiedades del indentador.
-6. Revisar curvas de carga/descarga y la pendiente usada para el ajuste.
-7. Crear boxplots, barras o lineas.
-8. Descargar tablas, control de calidad y graficos.
+- Microindentacion Mach-1: lectura de curvas, separacion carga/descarga,
+  reproduccion del metodo historico con `m = 2.5`, ajuste con `m` libre,
+  `E_op_original`, modulo corregido con propiedades del indentador, dureza,
+  Hertz y graficos de la region ajustada.
+- Compresion: lectura de `.csv/.xlsx/.xls` o `.zip`, calculo stress-strain
+  desde columnas instrumentales o carga/posicion, convencion de signos,
+  limpieza trazable, modulo de Young, esfuerzo maximo, energia y graficos.
+- Traccion: mismo flujo que compresion, con dimensiones reales de probeta para
+  area y longitud inicial. Los presets ASTM D638 quedan como referencia
+  editable y requieren confirmacion del usuario.
+- Flexion a 3 puntos: calculo de esfuerzo y deformacion flexural con
+  `stress = 3FL/(2bd^2)` y `strain = 6Dd/L^2`, modulo flexural, resistencia
+  flexural maxima, energia y graficos.
+- Estadistica: descriptivos, ANOVA/Tukey manual y ruta automatica por supuestos
+  con Shapiro, Levene, Welch o Kruskal-Wallis cuando corresponde.
+- Descarga de resultados, curvas procesadas, curvas crudas estandarizadas,
+  control de calidad, reporte de limpieza y graficos.
 
-Mas detalle del flujo esta en [docs/flujo_microindentacion.md](docs/flujo_microindentacion.md).
+En validacion:
+
+- Contraste de cada formula con datos patron, calculos manuales o resultados
+  experimentales de referencia.
+- Parametros reales de microindentacion: radio efectivo del indentador, limite
+  de region esferica, Poisson del material, propiedades del indentador, beta y
+  factor de profundidad de contacto.
+- Comparacion sistematica de curvas suavizadas vs no suavizadas en
+  microindentacion.
+- Estadistica Weibull separada para resistencia/falla de materiales cuando sea
+  pertinente.
+
+## Flujo de uso
+
+1. Elegir el tipo de ensayo en la barra lateral.
+2. Definir dimensiones reales, signos, limpieza y region elastica.
+3. Subir archivos sueltos o un `.zip` con carpetas por condicion.
+4. Revisar lectura, limpieza y datos crudos/procesados.
+5. Corregir nombres de condicion o excluir muestras.
+6. Revisar curvas individuales y la recta usada para el modulo.
+7. Crear graficos comparativos con condiciones seleccionadas.
+8. Ejecutar estadistica y descargar resultados.
+
+## Trazabilidad cientifica
+
+El programa registra en tablas:
+
+- Conversiones de unidades detectadas por nombre de columna, por ejemplo `gf` a
+  `N`, `mN` a `N`, `um` a `mm`, `GPa` a `MPa` y `% strain` a `mm/mm`.
+- Convencion de signos aplicada, especialmente para compresion negativa.
+- Puntos afectados por cada paso de limpieza: offset, negativos, puntos
+  repetidos, saltos verticales y ruido inicial.
+- Metodo de region elastica, limites usados, `R^2` y numero de puntos del
+  ajuste.
 
 ## Estructura
 
 ```text
 .
 ├── app.py
+├── compression_analysis.py
+├── tension_analysis.py
+├── flexion_analysis.py
 ├── microindentation_analysis.py
 ├── microindentation_statistics.py
-├── Codigo.py
-├── anova_hardness_eop.py
 ├── config/
+│   └── parameters.yaml
 ├── data/
 │   └── example/
 ├── docs/
@@ -47,14 +87,15 @@ Mas detalle del flujo esta en [docs/flujo_microindentacion.md](docs/flujo_microi
 └── tests/
 ```
 
-- `app.py`: interfaz Streamlit para usar el flujo guiado.
-- `microindentation_analysis.py`: motor de calculo para curvas Mach-1.
-- `microindentation_statistics.py`: analisis estadistico por consola.
-- `config/parameters.yaml`: parametros cientificos por defecto.
-- `legacy/`: copias historicas de los scripts originales.
-- `Codigo.py` y `anova_hardness_eop.py`: compatibilidad con nombres antiguos.
-- `data/example/`: archivo pequeno de ejemplo; los datos reales no se suben.
-- `results/`: carpeta local para salidas generadas.
+- `app.py`: interfaz Streamlit.
+- `compression_analysis.py`, `tension_analysis.py`, `flexion_analysis.py`:
+  motores principales de ensayos stress-strain.
+- `microindentation_analysis.py`: motor principal de microindentacion.
+- `src/mechanical_analysis/`: funciones reutilizables para lectores, unidades,
+  flexion, estadistica, graficos e indentacion.
+- `config/parameters.yaml`: fuente principal de parametros por defecto.
+- `legacy/`: copias historicas de scripts originales para comparacion.
+- `tests/`: pruebas automaticas de calculos mecanicos.
 
 ## Instalacion
 
@@ -62,7 +103,7 @@ Mas detalle del flujo esta en [docs/flujo_microindentacion.md](docs/flujo_microi
 python -m pip install -r requirements.txt
 ```
 
-Si Python tiene problemas de certificado en Windows, usar:
+Si Python tiene problemas de certificado en Windows:
 
 ```powershell
 python -m pip install --user --trusted-host pypi.org --trusted-host files.pythonhosted.org -r requirements.txt
@@ -86,13 +127,13 @@ La forma recomendada es comprimir la carpeta completa de datos y subir el `.zip`
 a la app:
 
 ```text
-datos_microindentacion.zip
+datos.zip
 ├── condicion_1/
-│   ├── muestra_1.txt
-│   └── muestra_2.txt
+│   ├── muestra_1.csv
+│   └── muestra_2.csv
 └── condicion_2/
-    ├── muestra_1.txt
-    └── muestra_2.txt
+    ├── muestra_1.csv
+    └── muestra_2.csv
 ```
 
 La app usa esas carpetas como primera propuesta de condicion. Despues se puede
@@ -108,7 +149,7 @@ python .\microindentation_statistics.py
 ## Tests
 
 ```powershell
-$env:PYTHONPATH = "src"
+$env:PYTHONPATH = "src;."
 python -m unittest discover -s tests -p "test_*.py"
 ```
 
@@ -117,4 +158,5 @@ python -m unittest discover -s tests -p "test_*.py"
 - No subir datos crudos reales si son privados o pesados.
 - No subir resultados generados, figuras temporales ni CSV de salida.
 - Mantener `legacy/` como referencia historica mientras se valida la app.
-- Antes de cambiar formulas, comparar contra `E_op_original` y `m fijo 2.5`.
+- No presentar un calculo como validado hasta contrastarlo con datos conocidos,
+  calculos manuales o resultados experimentales de referencia.
